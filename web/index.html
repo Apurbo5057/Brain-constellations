@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brain Constellations</title>
+<meta name="claude:search" content="An interactive 3D point-cloud head on black with 60 glowing EEG electrodes and orange arcs that pulse across the scalp, showing which electrode links a graph neural network uses to tell hearing from seeing. Viewers spin the head, switch between hearing and seeing constellations, replay the stimulus response, and switch electrodes off one by one to watch accuracy hold or fall. A neuroscience data visualization and explainer, like a constellation map of the brain.">
+<link rel="artifact-thumbnail" href="thumb.png">
+<style>
+  :root {
+    --hear: #ff7a1f; --see: #3cc8ff; --ink: #f3f1ec; --mute: #8b8f9a; --dim: #4a4e58;
+    --panel: rgba(14, 15, 19, .62); --line: rgba(255, 255, 255, .09);
+    --sans: "Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: #000; color: var(--ink); font-family: var(--sans);
+    overflow: hidden; -webkit-font-smoothing: antialiased; }
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; }
+  .ui { position: fixed; pointer-events: none; z-index: 2; }
+  .ui > * { pointer-events: auto; }
+  .eyebrow { font: 600 11px/1 var(--mono); letter-spacing: .22em; text-transform: uppercase;
+    color: var(--mute); }
+  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  /* title */
+  #title { top: 34px; left: 40px; max-width: 520px; }
+  #title h1 { font-weight: 300; font-size: 44px; letter-spacing: -.02em; margin: 12px 0 8px; }
+  #title h1 b { font-weight: 650; }
+  #title p { color: #c9c7c1; font-size: 16px; line-height: 1.45; font-weight: 350; }
+
+  /* mode switcher */
+  #modes { left: 40px; bottom: 112px; display: flex; gap: 2px; padding: 4px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 999px;
+    backdrop-filter: blur(14px); }
+  #modes button, .chips button, .seg button {
+    font: 500 13px/1 var(--sans); color: var(--mute); background: none; border: 0;
+    padding: 10px 16px; border-radius: 999px; cursor: pointer; transition: .2s; }
+  #modes button:hover, .chips button:hover, .seg button:hover { color: var(--ink); }
+  #modes button.on { background: rgba(255,255,255,.1); color: var(--ink); }
+  #modes button.tour { color: var(--hear); }
+
+  /* class chips */
+  .chips { left: 40px; bottom: 52px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .chips button { border: 1px solid var(--line); padding: 8px 13px; font-size: 12.5px;
+    background: rgba(10,10,12,.5); backdrop-filter: blur(10px); }
+  .chips button i { display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    margin-right: 7px; vertical-align: 1px; box-shadow: 0 0 8px currentColor; }
+  .chips button.on { color: var(--ink); border-color: rgba(255,255,255,.35); }
+  .chips .sep { width: 1px; background: var(--line); margin: 4px 4px; }
+
+  /* right-hand cards */
+  #side { top: 34px; right: 34px; width: 320px; display: flex; flex-direction: column; gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px;
+    padding: 18px 20px; backdrop-filter: blur(16px); }
+  .big { font: 300 56px/1 var(--mono); letter-spacing: -.04em; margin: 12px 0 4px; }
+  .big small { font-size: 22px; color: var(--mute); margin-left: 2px; }
+  .rows { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .row { display: flex; justify-content: space-between; font-size: 13px; padding: 5px 0;
+    color: #b7b5af; }
+  .row span:last-child { font-family: var(--mono); color: var(--ink); }
+  .bar { height: 3px; background: rgba(255,255,255,.08); border-radius: 3px; margin-top: 10px;
+    position: relative; overflow: hidden; }
+  .bar > div { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #ff5a1f, #ffb35c);
+    border-radius: 3px; transition: width .6s; }
+  .bar > em { position: absolute; top: -3px; width: 1px; height: 9px; background: var(--mute); }
+
+  /* dropout panel */
+  #gaugeWrap { display: flex; align-items: center; gap: 16px; }
+  #gauge { width: 118px; height: 118px; flex: none; }
+  #gaugeTxt .count { font: 300 40px/1 var(--mono); }
+  #gaugeTxt .lbl { color: var(--mute); font-size: 12px; margin-top: 6px; line-height: 1.4; }
+  #chart { width: 100%; height: 170px; display: block; margin-top: 14px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
+  .seg button { padding: 7px 12px; font-size: 12px; }
+  .seg button.on { background: rgba(255,255,255,.1); color: var(--ink); }
+  .ctrl { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; gap: 10px; }
+  input[type=range] { width: 100%; accent-color: var(--hear); margin-top: 14px; }
+  .legend { display: flex; gap: 14px; font-size: 11.5px; color: var(--mute); margin-top: 8px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 14px; height: 2px; vertical-align: 3px; margin-right: 6px; }
+  .note { font-size: 12px; color: var(--mute); line-height: 1.5; margin-top: 10px; }
+
+  /* stimulus bar */
+  #stim { left: 50%; bottom: 40px; transform: translateX(-50%); width: min(440px, 46vw);
+    display: none; align-items: center; gap: 16px; }
+  #stimIcon { width: 54px; height: 54px; flex: none; border-radius: 14px; display: grid;
+    place-items: center; background: var(--panel); border: 1px solid var(--line); }
+  #stimTrack { flex: 1; }
+  #stimTrack .t { display: flex; justify-content: space-between; font: 11px var(--mono); color: var(--mute); margin-top: 8px; }
+  #stimLine { position: relative; height: 2px; background: rgba(255,255,255,.12); margin-top: 10px; }
+  #stimLine b { position: absolute; left: 0; top: -1px; height: 4px; background: var(--hear); box-shadow: 0 0 12px var(--hear); }
+  #stimLine em { position: absolute; top: -6px; width: 1px; height: 14px; background: #fff; left: 20%; }
+
+  /* caption for tour / video */
+  #caption { left: 40px; bottom: 120px; max-width: 640px; opacity: 0; transition: opacity .5s; }
+  #caption .eyebrow { color: var(--hear); }
+  #caption h2 { font-size: 34px; font-weight: 350; letter-spacing: -.015em; line-height: 1.15; margin-top: 12px; }
+  #caption h2 b { font-weight: 650; }
+
+  #tip { position: fixed; z-index: 3; pointer-events: none; padding: 8px 11px; border-radius: 10px;
+    background: rgba(12,12,15,.85); border: 1px solid var(--line); font-size: 12px; display: none;
+    backdrop-filter: blur(8px); white-space: nowrap; }
+  #tip b { font-family: var(--mono); }
+  #labels .lab { position: fixed; z-index: 2; font: 600 12px var(--mono); color: #fff;
+    transform: translate(14px, -50%); text-shadow: 0 0 8px #000; pointer-events: none; letter-spacing: .04em; }
+  #labels .lab span { color: var(--mute); font-weight: 400; }
+  #foot { right: 34px; bottom: 30px; font-size: 11px; color: var(--dim); text-align: right; line-height: 1.6; max-width: 420px; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; z-index: 9;
+    font: 12px var(--mono); letter-spacing: .25em; color: var(--mute); transition: opacity .8s; }
+
+  /* ---------- video layout (portrait 1080x1350) ---------- */
+  body.video #modes, body.video .chips, body.video #foot, body.video #statsCard,
+  body.video #dropCtrl, body.video #tip { display: none !important; }
+  body.video #title { top: 64px; left: 72px; max-width: 900px; }
+  body.video #title h1 { font-size: 68px; margin: 18px 0 12px; }
+  body.video #title p { font-size: 27px; }
+  body.video .eyebrow { font-size: 17px; }
+  body.video #caption { left: 72px; bottom: 92px; max-width: 940px; transition: none; }
+  body.video #caption h2 { font-size: 50px; }
+  body.video #side { top: auto; bottom: 236px; left: 72px; right: 72px; width: auto; }
+  body.video #dropCard { display: grid; grid-template-columns: 330px 1fr; column-gap: 28px;
+    grid-template-areas: "eye eye" "gauge chart" "gauge legend"; }
+  body.video #dropTitle { grid-area: eye; }
+  body.video #gaugeWrap { grid-area: gauge; }
+  body.video #chart { grid-area: chart; height: 190px; margin-top: 18px; }
+  body.video .legend { grid-area: legend; font-size: 15px; }
+  body.video #gauge { width: 150px; height: 150px; }
+  body.video #gaugeTxt .count { font-size: 50px; }
+  body.video #gaugeTxt .lbl { font-size: 17px; }
+  body.video .card { padding: 24px 28px; border-radius: 24px; background: rgba(14,15,19,.72); }
+  body.video #stim { bottom: 262px; left: 72px; transform: none; width: 640px; }
+  body.video #stimIcon { width: 76px; height: 76px; }
+  body.video #stimTrack .t { font-size: 15px; }
+  body.video #labels .lab { font-size: 19px; }
+  body.video #side, body.video #caption, body.video #stim { transition: none; }
+
+  @media (max-width: 900px) {
+    #side { display: none; } #title h1 { font-size: 30px; } #title { left: 20px; top: 20px; }
+    #modes { left: 20px; } .chips { left: 20px; right: 20px; }
+  }
+</style>
+<script type="importmap">
+  { "imports": {
+      "three": "./vendor/three/build/three.module.js",
+      "three/addons/": "./vendor/three/jsm/"
+  } }
+</script>
+</head>
+<body>
+<div id="stage"></div>
+<div id="loading">LOADING&nbsp;CONSTELLATIONS</div>
+
+<div class="ui" id="title">
+  <div class="eyebrow">Universal Brain Model × Graph Attention Network</div>
+  <h1>Brain <b>Constellations</b></h1>
+  <p>How few electrodes does it take to tell whether you are <span style="color:var(--hear)">hearing</span> or <span style="color:var(--see)">seeing</span>?</p>
+</div>
+
+<div class="ui" id="modes">
+  <button data-mode="explore" class="on">Constellations</button>
+  <button data-mode="stimulus">Stimulus</button>
+  <button data-mode="dropout">Dropout</button>
+  <button data-mode="tour" class="tour">▶ Tour</button>
+</div>
+
+<div class="ui chips" id="chips">
+  <button data-c="all" class="on"><i style="color:#ffa25c;background:#ffa25c"></i>All links</button>
+  <button data-c="hear"><i style="color:var(--hear);background:var(--hear)"></i>Hearing</button>
+  <button data-c="see"><i style="color:var(--see);background:var(--see)"></i>Seeing</button>
+  <span class="sep"></span>
+  <button data-c="hear_left">Tone · left</button>
+  <button data-c="hear_right">Tone · right</button>
+  <button data-c="see_left">Checker · left</button>
+  <button data-c="see_right">Checker · right</button>
+</div>
+
+<div class="ui" id="side">
+  <div class="card" id="statsCard">
+    <div class="eyebrow">4-way decoding · held-out trials</div>
+    <div class="big num" id="accBig">—</div>
+    <div class="bar"><div id="accBar" style="width:0"></div><em style="left:25%"></em></div>
+    <div class="rows">
+      <div class="row"><span>Chance</span><span>25%</span></div>
+      <div class="row"><span>Linear probe (mean token)</span><span id="linAcc">—</span></div>
+      <div class="row"><span>Trials · electrodes</span><span id="nInfo">—</span></div>
+      <div class="row"><span>Best 4-electrode headband</span><span id="bandAcc">—</span></div>
+    </div>
+  </div>
+  <div class="card" id="dropCard" style="display:none">
+    <div class="eyebrow" id="dropTitle">Electrode dropout</div>
+    <div id="gaugeWrap" style="margin-top:14px">
+      <svg id="gauge" viewBox="0 0 120 120">
+        <circle cx="60" cy="60" r="50" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="6"
+          stroke-dasharray="235.6 314.2" transform="rotate(135 60 60)" stroke-linecap="round"/>
+        <circle id="gArc" cx="60" cy="60" r="50" fill="none" stroke="url(#gg)" stroke-width="6"
+          stroke-dasharray="0 314.2" transform="rotate(135 60 60)" stroke-linecap="round"/>
+        <defs><linearGradient id="gg"><stop offset="0" stop-color="#ff5a1f"/><stop offset="1" stop-color="#ffc06b"/></linearGradient></defs>
+        <text id="gNum" x="60" y="62" text-anchor="middle" fill="#f3f1ec" font-family="Cascadia Mono, Consolas, monospace" font-size="26" font-weight="300">—</text>
+        <text id="gSub" x="60" y="82" text-anchor="middle" fill="#8b8f9a" font-family="Segoe UI, sans-serif" font-size="9.5">4-way accuracy</text>
+      </svg>
+      <div id="gaugeTxt">
+        <div class="count num"><span id="nAlive">60</span><span style="color:var(--mute);font-size:.5em"> electrodes</span></div>
+        <div class="lbl" id="hvLbl">hearing vs seeing —</div>
+      </div>
+    </div>
+    <canvas id="chart"></canvas>
+    <div class="legend"><span><i style="background:#ff8a3d"></i>greedy removal</span><span><i style="background:#9aa0ab"></i>random removal</span><span><i style="background:#3cc8ff"></i>hear vs see (greedy)</span></div>
+    <div id="dropCtrl">
+      <input type="range" id="slider" min="1" max="60" value="60" step="1">
+      <div class="ctrl">
+        <div class="seg" id="strategy"><button data-s="greedy" class="on">Smart greedy</button><button data-s="random">Random</button></div>
+        <div class="seg"><button id="replay">↺ Replay</button></div>
+      </div>
+      <p class="note">Electrodes are switched off and the scalp graph re-wires among those left. Accuracy is cross-validated: the greedy order is chosen on validation trials, then scored on unseen test trials.</p>
+    </div>
+  </div>
+</div>
+
+<div class="ui" id="stim">
+  <div id="stimIcon"></div>
+  <div id="stimTrack">
+    <div class="eyebrow" id="stimLbl">Tone · left ear</div>
+    <div id="stimLine"><b id="stimProg"></b><em></em></div>
+    <div class="t"><span>−200 ms</span><span>onset</span><span id="stimNow">0 ms</span><span>800 ms</span></div>
+  </div>
+</div>
+
+<div class="ui" id="caption"><div class="eyebrow" id="capEye"></div><h2 id="capTxt"></h2></div>
+<div id="labels"></div>
+<div id="tip"></div>
+<div class="ui" id="foot">Data: MNE “sample” auditory/visual EEG (60 channels) · Encoder: Meta Universal Brain Model (frozen) ·
+  GNN: 2-layer GAT, 5-fold CV · drag to spin, scroll to zoom</div>
+
+<script type="module" src="./main.js"></script>
+</body>
+</html>
